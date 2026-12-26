@@ -466,7 +466,7 @@ fn signal_drift_init_template_scaffolds_validates_tests_packages_and_exports() {
 }
 
 #[test]
-fn signal_drift_fifteen_minute_cold_start_tutorial() {
+fn signal_drift_starter_cold_start_workflow() {
     let temp = tempfile::tempdir().unwrap();
     let isolated_home = temp.path().join("home");
     std::fs::create_dir_all(&isolated_home).unwrap();

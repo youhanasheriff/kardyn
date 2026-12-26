@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/6806f088-79d5-4bf5-8d5a-4797446c117a
 
 Kardyn is built agent-first and headless-first, decoupling simulation from rendering so every scene can be inspected, driven, and tested over JSON/MCP or CI, render offscreen PNGs or 60 fps stereo videos, export directly to the browser or a standalone native binary, or launch in an interactive desktop window with live hot reload.
 
-> **New in [v0.22.0](https://github.com/kardynlabs/kardyn-engine/releases/tag/v0.22.0)** Scaffold a standalone three-scene 2D arcade game with `kardyn init my-game --template signal-drift` and go from install to customized web export in under 15 minutes ([Signal Drift walkthrough](docs/signal-drift.md), [release notes](docs/v0.22.0.md)). Also includes Rust 1.94 workspace Clippy cleanup and a Track 4 roadmap refresh.
+> **New in [v0.22.0](https://github.com/kardynlabs/kardyn-engine/releases/tag/v0.22.0)** Scaffold a standalone three-scene 2D arcade project with `kardyn init my-game --template signal-drift` in a few seconds, complete with local SDK types, deterministic replay verification, and static web export ([Signal Drift walkthrough](docs/signal-drift.md), [release notes](docs/v0.22.0.md)). Also includes Rust 1.94 workspace Clippy cleanup and a Track 4 roadmap refresh.
 
 ### Browser player and crossplay in v0.18.0
 
