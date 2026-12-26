@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/6806f088-79d5-4bf5-8d5a-4797446c117a
 
 Kardyn is built agent-first and headless-first, decoupling simulation from rendering so every scene can be inspected, driven, and tested over JSON/MCP or CI, render offscreen PNGs or 60 fps stereo videos, export directly to the browser or a standalone native binary, or launch in an interactive desktop window with live hot reload.
 
-> **New in [v0.22.0](https://github.com/kardynlabs/kardyn-engine/releases/tag/v0.22.0)** Scaffold a standalone three-scene 2D arcade project with `kardyn init my-game --template signal-drift` in a few seconds, complete with local SDK types, deterministic replay verification, and static web export ([Signal Drift walkthrough](docs/signal-drift.md), [release notes](docs/v0.22.0.md)). Also includes Rust 1.94 workspace Clippy cleanup and a Track 4 roadmap refresh.
+> **New in [v0.23.0](https://github.com/kardynlabs/kardyn-engine/releases/tag/v0.23.0)** Create a standalone desktop game with `kardyn init my-game --template third-person-3d`. Replay a combat drill, inspect the courier and drone with compact CLI or MCP filters, then export a native executable. See the [3D starter guide](https://kardynlabs.github.io/docs/v0.23.0/guides/third-person-3d-starter) and [release notes](docs/v0.23.0.md).
 
 ### Browser player and crossplay in v0.18.0
 
@@ -76,7 +76,7 @@ The native preview supports two to eight players on trusted private networks. Th
 
 ## Install
 
-The installers download the prebuilt `kardyn` v0.22.0 CLI. For Sparkshift, Signal Drift, Relay Arena, the other examples, the SDK and offline guides, unpack a [native release archive](https://github.com/kardynlabs/kardyn-engine/releases/tag/v0.22.0).
+The installers download the prebuilt `kardyn` v0.23.0 CLI. For Sparkshift, Signal Drift, Relay Arena, the other examples, the SDK and offline guides, unpack a [native release archive](https://github.com/kardynlabs/kardyn-engine/releases/tag/v0.23.0).
 
 **Linux / macOS:**
 
@@ -90,12 +90,13 @@ curl -fsSL https://raw.githubusercontent.com/kardynlabs/kardyn-engine/main/insta
 irm https://raw.githubusercontent.com/kardynlabs/kardyn-engine/main/install.ps1 | iex
 ```
 
-Scaffold and run a 3D or 2D game right away:
+Try the third-person starter and inspect the combat result at tick 139.
 
 ```bash
-kardyn init my-game --mode 3d
-kardyn test --headless my-game/scene.toml
-kardyn capture my-game/scene.toml --ticks 60 --out preview.png
+kardyn init my-game --template third-person-3d
+kardyn test --headless my-game/scene.toml --replay my-game/abilities.json
+kardyn inspect my-game/scene.toml --replay my-game/abilities.json --ticks 139 --entity courier --entity drone --compact
+kardyn capture my-game/scene.toml --replay my-game/abilities.json --ticks 139 --out preview.png
 kardyn run my-game/scene.toml --window
 ```
 
@@ -112,7 +113,7 @@ The development CLI reports pseudonymous usage to PostHog US by default when con
 
 ## Build and contribute
 
-Install from source with Rust, CMake and a C++ compiler:
+Building from source requires Rust 1.95 or newer, CMake and a C++ compiler.
 
 ```bash
 cargo install --locked --git https://github.com/kardynlabs/kardyn-engine kardyn-cli
