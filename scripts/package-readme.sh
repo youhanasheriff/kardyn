@@ -47,6 +47,8 @@ cat <<'GUIDE'
 
 ## Guides
 
+See the [v0.23.0 upgrade notes](docs/v0.23.0.md) for the standalone `kardyn init --template third-person-3d` starter template and compact entity-filtered MCP inspection.
+
 See the [v0.22.0 upgrade notes](docs/v0.22.0.md) for the standalone `kardyn init --template signal-drift` starter and the [Signal Drift walkthrough](docs/signal-drift.md).
 
 See the [v0.21.0 upgrade notes](docs/v0.21.0.md) for the native macOS IOKit HID gamepad backend, browser `stream = true` PCM WAV audio streaming and the four-player [Relay Arena walkthrough](docs/relay-arena.md).
