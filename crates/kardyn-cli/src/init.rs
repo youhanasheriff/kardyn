@@ -129,7 +129,7 @@ fn signal_drift_readme(project_name: &str) -> String {
 
 Starter multi-scene 2D arcade game built on Kardyn (`scene.toml`, `arena.toml`, `summary.toml`).
 
-## 15-Minute Workflow
+## Starter Workflow
 
 1. Run the game interactively with live hot reload:
 
