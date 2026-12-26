@@ -42,8 +42,13 @@ jobs:
       - name: Build WebAssembly crate
         run: cargo build --locked --target wasm32-unknown-unknown --release -p kardyn-wasm
 
-      - name: Strict TypeScript check on SDK and examples
+      - name: Strict TypeScript check on SDK, examples and generated starters
         run: |
+          cargo build --locked -p kardyn-cli --bin kardyn
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          KARDYN_TELEMETRY=0 ./target/debug/kardyn init "$tmp/sd" --template signal-drift
+          KARDYN_TELEMETRY=0 ./target/debug/kardyn init "$tmp/tp3d" --template third-person-3d
           npx --yes -p typescript bash -c '
             set -euo pipefail
             for f in examples/*/*.ts; do
@@ -51,6 +56,10 @@ jobs:
               echo "Checking $f..."
               tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --allowImportingTsExtensions --lib ES2022 sdk/kardyn.d.ts "$f"
             done
+            echo "Checking generated signal-drift tsconfig..."
+            tsc -p "'"$tmp"'/sd/tsconfig.json"
+            echo "Checking generated third-person-3d tsconfig..."
+            tsc -p "'"$tmp"'/tp3d/tsconfig.json"
           '
 
   test:

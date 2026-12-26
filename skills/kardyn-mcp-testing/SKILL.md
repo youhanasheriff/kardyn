@@ -24,9 +24,9 @@ Protocol: JSON-RPC 2.0 over newline-delimited stdin/stdout (`initialize`, `ping`
 
 | Tool | Required Args | Optional Args | Purpose |
 | --- | --- | --- | --- |
-| `inspect` | `scene` | `ticks`, `reset` | Read session state (tick, entities, lights, post-process, debug lines, audio, logs). Non-destructive when `ticks` is omitted. |
-| `step` | `scene` | `ticks` (default 1), `reset`, `replay`, `keys_down`, `axes` | Advance the persistent session by `N` fixed ticks with optional key/axis input or replay log. |
-| `capture` | `scene`, `out` | `ticks`, `reset`, `width` (800), `height` (600) | Render the active session (or an ephemeral stepped view when `ticks` is set) to an offscreen PNG via `wgpu`. |
+| `inspect` | `scene` | `ticks`, `reset`, `replay`, `entities`, `tags`, `compact` | Read session state (tick, entities, combat, HUD, lights, audio, events, logs). Pass `entities` or `tags` to return compact filtered state on large scenes without dumping static props. |
+| `step` | `scene` | `ticks` (default 1), `reset`, `replay`, `keys_down`, `axes`, `entities`, `tags`, `compact` | Advance the persistent session by `N` fixed ticks with optional key/axis input or replay log and optional compact entity/tag filtering. |
+| `capture` | `scene`, `out` | `ticks`, `reset`, `replay`, `width` (800), `height` (600) | Render the active session (or an ephemeral stepped/replayed view when `ticks` or `replay` is set) to an offscreen PNG via `wgpu`. |
 | `mutate` | `scene`, `op` | `entity`, `value`, `spec` | Live-mutate the session: `set_position`, `set_velocity`, `apply_impulse`, `spawn_entity`, `despawn_entity`, `reload_scripts`. |
 | `raycast` | `scene`, `origin`, `direction` | `max_distance` (50.0) | Cast a physics ray into the active session and return the closest hit (`entity`, `point`, `normal`, `distance`). |
 | `profile` | `scene` | `ticks` (default 120), `replay` | Run an isolated pass and return per-subsystem timing (`script_ms`, `physics_ms`, ticks/sec). |
@@ -44,8 +44,8 @@ Protocol: JSON-RPC 2.0 over newline-delimited stdin/stdout (`initialize`, `ping`
 
 1. **Baseline determinism check:**
    Call `determinism_diff` on the scene (with `replay` if applicable). Fix any non-determinism before debugging gameplay.
-2. **Step and inspect physics/state:**
-   Call `step` with `keys_down` (for example `["KeyD", "Space"]`) or `axes`, then `inspect` to verify entity positions, velocities, tags, and `world.state`.
+2. **Step and inspect filtered physics/state:**
+   On larger 3D scenes, pass `entities` (for example `["courier", "drone"]`) or `tags` (for example `["training"]`) on `step` or `inspect` to keep snapshots compact (`total_entities`, `matched_entities`, `missing_entities` omitted when empty, combat/animation state, HUD, `point_lights`, JSON-encoded `state` string values, filtered collisions/inventories/components/impacts, and audio events). Combining `entities` and `tags` uses union semantics. Set `compact: false` if you need full `EntitySnapshot` render fields for filtered entities (this omits the compact `total_entities`/`matched_entities`/`missing_entities` counters). When stepping incrementally through an attached replay, pass `replay` once on the initial `step` and omit `replay` on subsequent `step` calls (supplying `replay` again starts a fresh session). CLI `kardyn inspect --entity`/`--tag` always emits compact output.
 3. **Verify sightlines and geometry with `raycast`:**
    Cast rays from camera or character origins to confirm colliders (including `trimesh` and `convex_hull`) align with rendered meshes.
 4. **Capture and inspect visuals:**
@@ -65,6 +65,7 @@ When MCP is not attached, every verification step has a direct CLI equivalent:
 ```sh
 kardyn test --headless path/to/scene.toml [--replay path/to/replay.json]
 kardyn inspect path/to/scene.toml --ticks 60
+kardyn inspect path/to/scene.toml --ticks 139 --replay path/to/abilities.json --entity courier --entity drone --compact
 kardyn capture path/to/scene.toml --ticks 60 --width 800 --height 600 --out frame.png
 kardyn profile path/to/scene.toml --ticks 240
 kardyn run path/to/scene.toml --ticks 120 --audio-out mix.wav

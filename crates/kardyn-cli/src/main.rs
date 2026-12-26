@@ -191,6 +191,15 @@ enum Command {
         ticks: Option<u64>,
         #[arg(long)]
         replay: Option<PathBuf>,
+        /// Filter output to specific entity names (repeatable).
+        #[arg(long = "entity")]
+        entities: Vec<String>,
+        /// Filter output to entities carrying any of these tags (repeatable).
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        /// Emit compact entity and gameplay state (enabled automatically when --entity or --tag is passed).
+        #[arg(long)]
+        compact: bool,
     },
     /// Benchmark repeated fixed-tick runs and print versioned JSON.
     Bench(bench::Options),
@@ -211,9 +220,9 @@ enum Command {
     /// Scaffold a new Kardyn project directory with scene, script, tsconfig, and SDK types.
     Init {
         dir: PathBuf,
-        #[arg(long, value_enum, default_value_t = InitMode::Mode2D)]
-        mode: InitMode,
-        /// Playable starter template (top-down-2d and signal-drift require --mode 2d).
+        #[arg(long, value_enum)]
+        mode: Option<InitMode>,
+        /// Playable starter template (top-down-2d and signal-drift default to 2d; third-person-3d defaults to 3d).
         #[arg(long, value_enum)]
         template: Option<init::ProjectTemplate>,
         #[arg(long)]
@@ -528,6 +537,9 @@ fn execute(command: Command) -> Result<()> {
             scene,
             ticks,
             replay,
+            entities,
+            tags,
+            compact,
         } => {
             let replay_log = load_replay(replay.as_ref())?;
             let mut sim = load_sim(&scene, false, replay_log)?;
@@ -537,7 +549,17 @@ fn execute(command: Command) -> Result<()> {
             if physics_debug {
                 snap.debug_lines.extend(sim.collider_debug_lines());
             }
-            println!("{}", serde_json::to_string_pretty(&snap)?);
+            let filter = mcp::SnapshotFilter {
+                entities,
+                tags,
+                compact: compact.then_some(true),
+            };
+            if filter.is_active() {
+                let output = mcp::format_snapshot(&snap, &filter)?;
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&snap)?);
+            }
         }
         Command::Bench(options) => bench::run(options)?,
         Command::Import { source, out } => import::run(&source, &out)?,
@@ -558,9 +580,11 @@ fn execute(command: Command) -> Result<()> {
             name,
             force,
         } => {
-            let pm = match mode {
-                InitMode::Mode2D => PhysicsMode::Mode2D,
-                InitMode::Mode3D => PhysicsMode::Mode3D,
+            let pm = match (mode, template) {
+                (Some(InitMode::Mode2D), _) => PhysicsMode::Mode2D,
+                (Some(InitMode::Mode3D), _) => PhysicsMode::Mode3D,
+                (None, Some(tpl)) => tpl.default_mode(),
+                (None, None) => PhysicsMode::Mode2D,
             };
             init::scaffold_project(&dir, pm, template, name.as_deref(), force)?;
             println!("Initialized Kardyn ({:?}) project in {}", pm, dir.display());

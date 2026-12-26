@@ -122,6 +122,19 @@ jobs:
           for file in scene.json manifest.json kardyn.js animation.mjs audio_stream.mjs gameplay.mjs net.mjs physics.mjs ui_audio_input.mjs webgpu.mjs; do
             test -s "$tmp/arm/$file"
           done
+          test -s docs/v0.23.0.md
+          "$bin" init "$tmp/third-person-starter" --template third-person-3d
+          cmp sdk/kardyn.d.ts "$tmp/third-person-starter/sdk/kardyn.d.ts"
+          cmp examples/third-person-3d/assets/courier.glb "$tmp/third-person-starter/assets/courier.glb"
+          "$bin" validate "$tmp/third-person-starter"
+          "$bin" test --headless "$tmp/third-person-starter/scene.toml" --replay "$tmp/third-person-starter/combat.json"
+          "$bin" test --headless "$tmp/third-person-starter/scene.toml" --replay "$tmp/third-person-starter/abilities.json"
+          "$bin" inspect "$tmp/third-person-starter/scene.toml" --ticks 139 --replay "$tmp/third-person-starter/abilities.json" --entity courier --entity drone --compact > "$tmp/tp3d-inspect.json"
+          grep -q '"matched_entities": 2' "$tmp/tp3d-inspect.json"
+          "$bin" export --native "$tmp/third-person-starter" --out "$tmp/tp3d-native" --name tp3d
+          tp3d_bin="$tmp/tp3d-native/tp3d"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then tp3d_bin="$tp3d_bin.exe"; fi
+          "$tp3d_bin" --headless --ticks 240 --replay "$tmp/third-person-starter/abilities.json"
           test -s docs/v0.22.0.md
           "$bin" init "$tmp/signal-drift-starter" --template signal-drift
           cmp sdk/kardyn.d.ts "$tmp/signal-drift-starter/sdk/kardyn.d.ts"

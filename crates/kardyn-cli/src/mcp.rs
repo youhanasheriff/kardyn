@@ -1,7 +1,7 @@
 //! Stdio JSON-RPC 2.0 MCP server exposing inspect, step, capture, mutate, raycast, profile, and determinism_diff.
 
 use anyhow::Result;
-use kardyn_core::{InputLog, Scene};
+use kardyn_core::{EntitySnapshot, InputLog, Scene, WorldSnapshot};
 use kardyn_render::HeadlessRenderer;
 use kardyn_runtime::{SceneHistory, Simulation, SimulationConfig};
 use kardyn_script::{ScriptSnapshot, SpawnEntitySpec};
@@ -174,20 +174,24 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "inspect",
-            "description": "Inspect the active session. Explicit ticks use a temporary view. With reset=true, replace the session on success.",
+            "description": "Inspect the active session. Explicit ticks or replay use a temporary view unless reset=true. Optional entities, tags, and compact filter large scenes down to focused state.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "scene": { "type": "string" },
                     "ticks": { "type": "integer", "minimum": 0 },
-                    "reset": { "type": "boolean", "default": false }
+                    "reset": { "type": "boolean", "default": false },
+                    "replay": { "type": "string" },
+                    "entities": { "type": "array", "items": { "type": "string" } },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "compact": { "type": "boolean" }
                 },
                 "required": ["scene"]
             }
         },
         {
             "name": "step",
-            "description": "Advance a Kardyn scene session by N deterministic fixed ticks with optional input injection.",
+            "description": "Advance a Kardyn scene session by N deterministic fixed ticks with optional input injection or replay and optional entity/tag filtering.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -196,14 +200,17 @@ fn tool_definitions() -> Value {
                     "reset": { "type": "boolean", "default": false },
                     "replay": { "type": "string" },
                     "keys_down": { "type": "array", "items": { "type": "string" } },
-                    "axes": { "type": "object" }
+                    "axes": { "type": "object" },
+                    "entities": { "type": "array", "items": { "type": "string" } },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "compact": { "type": "boolean" }
                 },
                 "required": ["scene"]
             }
         },
         {
             "name": "capture",
-            "description": "Render the active session to PNG. Explicit ticks use a temporary view. With reset=true, replace the session on success.",
+            "description": "Render the active session to PNG. Explicit ticks or replay use a temporary view. With reset=true, replace the session on success.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -211,6 +218,7 @@ fn tool_definitions() -> Value {
                     "out": { "type": "string" },
                     "ticks": { "type": "integer", "minimum": 0 },
                     "reset": { "type": "boolean", "default": false },
+                    "replay": { "type": "string" },
                     "width": { "type": "integer", "minimum": 1, "maximum": 4096, "default": 800 },
                     "height": { "type": "integer", "minimum": 1, "maximum": 4096, "default": 600 }
                 },
@@ -283,6 +291,189 @@ fn optional<'a, T: Deserialize<'a>>(args: &'a Value, key: &str) -> Result<Option
     args.get(key)
         .map(|v| T::deserialize(v).map_err(|e| anyhow::anyhow!("invalid '{key}': {e}")))
         .transpose()
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct SnapshotFilter {
+    pub entities: Vec<String>,
+    pub tags: Vec<String>,
+    pub compact: Option<bool>,
+}
+
+impl SnapshotFilter {
+    fn from_args(args: &Value) -> Result<Self> {
+        let entities = optional::<Vec<String>>(args, "entities")?.unwrap_or_default();
+        let tags = optional::<Vec<String>>(args, "tags")?.unwrap_or_default();
+        let compact = optional::<bool>(args, "compact")?;
+        Ok(Self {
+            entities,
+            tags,
+            compact,
+        })
+    }
+
+    pub(crate) fn has_entity_filter(&self) -> bool {
+        !self.entities.is_empty() || !self.tags.is_empty()
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.has_entity_filter() || self.compact == Some(true)
+    }
+
+    fn use_compact(&self) -> bool {
+        self.compact.unwrap_or_else(|| self.has_entity_filter())
+    }
+}
+
+fn compact_entity(entity: &EntitySnapshot) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), json!(entity.id));
+    obj.insert("name".into(), json!(entity.name));
+    if !entity.tags.is_empty() {
+        obj.insert("tags".into(), json!(entity.tags));
+    }
+    obj.insert("position".into(), json!(entity.position));
+    obj.insert("rotation".into(), json!(entity.rotation));
+    obj.insert("scale".into(), json!(entity.scale));
+    obj.insert("linear_velocity".into(), json!(entity.linear_velocity));
+    if let Some(combat) = &entity.combat {
+        obj.insert("combat".into(), json!(combat));
+    }
+    if let Some(npc) = &entity.npc {
+        obj.insert("npc".into(), json!(npc));
+    }
+    if let Some(animation) = &entity.animation {
+        obj.insert("animation".into(), json!(animation));
+    }
+    if entity.emissive.iter().any(|&v| v != 0.0) {
+        obj.insert("emissive".into(), json!(entity.emissive));
+    }
+    obj.insert("color".into(), json!(entity.color));
+    Value::Object(obj)
+}
+
+pub(crate) fn format_snapshot(snap: &WorldSnapshot, filter: &SnapshotFilter) -> Result<Value> {
+    if !filter.is_active() {
+        return Ok(serde_json::to_value(snap)?);
+    }
+
+    let filter_by_selector = filter.has_entity_filter();
+    let name_set: BTreeSet<&str> = filter.entities.iter().map(String::as_str).collect();
+    let tag_set: BTreeSet<&str> = filter.tags.iter().map(String::as_str).collect();
+
+    let matched: Vec<&EntitySnapshot> = if filter_by_selector {
+        snap.entities
+            .iter()
+            .filter(|e| {
+                name_set.contains(e.name.as_str())
+                    || e.tags.iter().any(|t| tag_set.contains(t.as_str()))
+            })
+            .collect()
+    } else {
+        snap.entities.iter().collect()
+    };
+
+    let matched_ids: BTreeSet<_> = matched.iter().map(|e| e.id).collect();
+    let matched_names: BTreeSet<&str> = matched.iter().map(|e| e.name.as_str()).collect();
+    let mut missing_entities = Vec::new();
+    let mut seen_missing = BTreeSet::new();
+    for requested in &filter.entities {
+        if !matched_names.contains(requested.as_str()) && seen_missing.insert(requested.as_str()) {
+            missing_entities.push(requested.clone());
+        }
+    }
+
+    let collisions: Vec<_> = if filter_by_selector {
+        snap.collisions
+            .iter()
+            .filter(|c| matched_ids.contains(&c.entity_a) || matched_ids.contains(&c.entity_b))
+            .cloned()
+            .collect()
+    } else {
+        snap.collisions.clone()
+    };
+
+    let inventories: BTreeMap<_, _> = if filter_by_selector {
+        snap.inventories
+            .iter()
+            .filter(|(k, _)| matched_names.contains(k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    } else {
+        snap.inventories.clone()
+    };
+
+    let components: BTreeMap<_, _> = if filter_by_selector {
+        snap.components
+            .iter()
+            .filter(|(k, _)| matched_names.contains(k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    } else {
+        snap.components.clone()
+    };
+
+    let impacts: BTreeMap<_, _> = if filter_by_selector {
+        snap.impacts
+            .iter()
+            .filter(|(k, _)| matched_names.contains(k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    } else {
+        snap.impacts.clone()
+    };
+
+    if !filter.use_compact() {
+        let mut filtered = snap.clone();
+        filtered.entities = matched.into_iter().cloned().collect();
+        filtered.collisions = collisions;
+        filtered.inventories = inventories;
+        filtered.components = components;
+        filtered.impacts = impacts;
+        return Ok(serde_json::to_value(filtered)?);
+    }
+
+    let mut obj = serde_json::Map::new();
+    obj.insert("scene_name".into(), json!(snap.scene_name));
+    obj.insert("mode".into(), json!(snap.mode));
+    obj.insert("tick".into(), json!(snap.tick));
+    obj.insert("elapsed_secs".into(), json!(snap.elapsed_secs));
+    obj.insert("total_entities".into(), json!(snap.entities.len()));
+    obj.insert("matched_entities".into(), json!(matched.len()));
+    if !missing_entities.is_empty() {
+        obj.insert("missing_entities".into(), json!(missing_entities));
+    }
+    obj.insert(
+        "entities".into(),
+        Value::Array(matched.into_iter().map(compact_entity).collect()),
+    );
+    obj.insert("hud".into(), json!(snap.hud));
+    obj.insert("state".into(), json!(snap.state));
+    if !snap.point_lights.is_empty() {
+        obj.insert("point_lights".into(), json!(snap.point_lights));
+    }
+    if !collisions.is_empty() {
+        obj.insert("collisions".into(), json!(collisions));
+    }
+    if !snap.audio_events.is_empty() {
+        obj.insert("audio_events".into(), json!(snap.audio_events));
+    }
+    if !snap.events.is_empty() {
+        obj.insert("events".into(), json!(snap.events));
+    }
+    if !inventories.is_empty() {
+        obj.insert("inventories".into(), json!(inventories));
+    }
+    if !components.is_empty() {
+        obj.insert("components".into(), json!(components));
+    }
+    if !impacts.is_empty() {
+        obj.insert("impacts".into(), json!(impacts));
+    }
+    if !snap.logs.is_empty() {
+        obj.insert("logs".into(), json!(snap.logs));
+    }
+    Ok(Value::Object(obj))
 }
 
 fn tick_count(args: &Value, minimum: u64) -> Result<Option<u64>> {
@@ -602,9 +793,12 @@ fn handle_tool_call(
         "inspect" => {
             let ticks = tick_count(args, 0)?;
             let reset = optional(args, "reset")?.unwrap_or(false);
+            let replay_arg = optional::<&str>(args, "replay")?;
+            let filter = SnapshotFilter::from_args(args)?;
 
             if reset {
-                let mut session = McpSession::new(scene_path, None)?;
+                let replay = replay_arg.map(InputLog::from_file).transpose()?;
+                let mut session = McpSession::new(scene_path, replay)?;
                 if let Some(t) = ticks
                     && t > 0
                 {
@@ -612,24 +806,30 @@ fn handle_tool_call(
                 }
                 let snap = session.sim.snapshot();
                 sessions.insert(scene_path.to_string(), session);
-                return Ok(serde_json::to_value(snap)?);
+                return format_snapshot(&snap, &filter);
             }
 
-            // Never clobber an existing active session when inspecting with explicit `ticks`.
-            if let Some(t) = ticks {
-                let mut ephemeral = super::load_sim(scene_path.as_ref(), false, None)?;
-                ephemeral.step_ticks(t)?;
-                return Ok(serde_json::to_value(ephemeral.snapshot())?);
+            // Never clobber an existing active session when inspecting with explicit `ticks` or `replay`.
+            if ticks.is_some() || replay_arg.is_some() {
+                let replay = replay_arg.map(InputLog::from_file).transpose()?;
+                let mut ephemeral = super::load_sim(scene_path.as_ref(), false, replay)?;
+                if let Some(t) = ticks
+                    && t > 0
+                {
+                    ephemeral.step_ticks(t)?;
+                }
+                return format_snapshot(&ephemeral.snapshot(), &filter);
             }
 
             let session = ensure_session(sessions, scene_path)?;
-            Ok(serde_json::to_value(session.sim.snapshot())?)
+            format_snapshot(&session.sim.snapshot(), &filter)
         }
         "step" => {
             let ticks = tick_count(args, 1)?.unwrap_or(1);
             let reset = optional(args, "reset")?.unwrap_or(false);
             let has_input = args.get("keys_down").is_some() || args.get("axes").is_some();
             let replay_arg = optional::<&str>(args, "replay")?;
+            let filter = SnapshotFilter::from_args(args)?;
 
             // Validate incompatible arguments BEFORE touching or replacing any active session.
             if replay_arg.is_some() && has_input {
@@ -688,12 +888,12 @@ fn handle_tool_call(
                 candidate.execute_step_atomic(step_op)?;
                 let snap = candidate.sim.snapshot();
                 sessions.insert(scene_path.to_string(), candidate);
-                return Ok(serde_json::to_value(snap)?);
+                return format_snapshot(&snap, &filter);
             }
 
             let session = ensure_session(sessions, scene_path)?;
             session.execute_step_atomic(step_op)?;
-            Ok(serde_json::to_value(session.sim.snapshot())?)
+            format_snapshot(&session.sim.snapshot(), &filter)
         }
         "capture" => {
             let out_path = args
@@ -704,18 +904,23 @@ fn handle_tool_call(
             let height = dimension(args, "height", 600)?;
             let ticks = tick_count(args, 0)?;
             let reset = optional(args, "reset")?.unwrap_or(false);
+            let replay_arg = optional::<&str>(args, "replay")?;
 
             // A failed render or write must leave the previous session intact.
             let mut candidate = None;
             let sim = if !reset
                 && ticks.is_none()
+                && replay_arg.is_none()
                 && let Some(active) = sessions.get(scene_path)
             {
                 active.ensure_usable()?;
                 &active.sim
             } else {
-                let fresh = candidate.insert(McpSession::new(scene_path, None)?);
-                if let Some(t) = ticks {
+                let replay = replay_arg.map(InputLog::from_file).transpose()?;
+                let fresh = candidate.insert(McpSession::new(scene_path, replay)?);
+                if let Some(t) = ticks
+                    && t > 0
+                {
                     fresh.execute_step_atomic(SessionOp::StepTicks(t))?;
                 }
                 &fresh.sim
@@ -732,7 +937,7 @@ fn handle_tool_call(
                 Some(sim.base_dir()),
                 out_path,
             )?;
-            if (reset || ticks.is_none())
+            if (reset || (ticks.is_none() && replay_arg.is_none()))
                 && let Some(fresh) = candidate
             {
                 sessions.insert(scene_path.to_string(), fresh);

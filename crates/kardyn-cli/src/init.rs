@@ -10,6 +10,8 @@ pub enum ProjectTemplate {
     TopDown2D,
     #[value(name = "signal-drift")]
     SignalDrift,
+    #[value(name = "third-person-3d")]
+    ThirdPerson3D,
 }
 
 impl ProjectTemplate {
@@ -17,6 +19,14 @@ impl ProjectTemplate {
         match self {
             Self::TopDown2D => "top-down-2d",
             Self::SignalDrift => "signal-drift",
+            Self::ThirdPerson3D => "third-person-3d",
+        }
+    }
+
+    pub fn default_mode(self) -> PhysicsMode {
+        match self {
+            Self::TopDown2D | Self::SignalDrift => PhysicsMode::Mode2D,
+            Self::ThirdPerson3D => PhysicsMode::Mode3D,
         }
     }
 }
@@ -32,6 +42,20 @@ const SIGNAL_DRIFT_ARENA_TS: &str = include_str!("../../../examples/signal-drift
 const SIGNAL_DRIFT_SUMMARY_TS: &str = include_str!("../../../examples/signal-drift/summary.ts");
 const SIGNAL_DRIFT_SHARED_TS: &str = include_str!("../../../examples/signal-drift/shared.ts");
 const SIGNAL_DRIFT_REPLAY: &str = include_str!("../../../examples/signal-drift/replay.json");
+const THIRD_PERSON_3D_SCENE: &str = include_str!("../templates/third-person-3d/scene.toml");
+const THIRD_PERSON_3D_SCRIPT: &str = include_str!("../templates/third-person-3d/script.ts");
+const THIRD_PERSON_3D_ABILITIES: &str = include_str!("../templates/third-person-3d/abilities.ts");
+const THIRD_PERSON_3D_EQUIPMENT: &str = include_str!("../templates/third-person-3d/equipment.ts");
+const THIRD_PERSON_3D_REPLAY: &str = include_str!("../templates/third-person-3d/replay.json");
+const THIRD_PERSON_3D_COMBAT: &str = include_str!("../templates/third-person-3d/combat.json");
+const THIRD_PERSON_3D_ABILITIES_REPLAY: &str =
+    include_str!("../templates/third-person-3d/abilities.json");
+const THIRD_PERSON_3D_EQUIPMENT_REPLAY: &str =
+    include_str!("../templates/third-person-3d/equipment.json");
+const THIRD_PERSON_3D_ABILITY_DRILL: &str =
+    include_str!("../templates/third-person-3d/ability-drill.json");
+const THIRD_PERSON_3D_COURIER_GLB: &[u8] =
+    include_bytes!("../../../examples/third-person-3d/assets/courier.glb");
 
 const MCP_JSON: &str = r#"{
   "mcpServers": {
@@ -64,7 +88,7 @@ kardyn test --headless scene.toml
 # Capture an offscreen PNG frame for visual review
 kardyn capture scene.toml --ticks 60 --out preview.png
 
-# Inspect structured JSON state
+# Inspect structured JSON state (use --entity <name> and --compact on larger scenes)
 kardyn inspect scene.toml --ticks 60
 
 # Interactive desktop window with hot reload and debug keys (F1-F6)
@@ -73,7 +97,7 @@ kardyn run scene.toml --window
 
 ## MCP Server
 
-`.mcp.json` configures the local `kardyn mcp` stdio server (`inspect`, `step`, `capture`, `mutate`, `raycast`, `profile`, `determinism_diff`).
+`.mcp.json` configures the local `kardyn mcp` stdio server (`inspect`, `step`, `capture`, `mutate`, `raycast`, `profile`, `determinism_diff`). Pass `entities` and `compact: true` to `inspect` or `step` to keep snapshots small on large 3D scenes.
 "#
     )
 }
@@ -179,6 +203,76 @@ kardyn inspect scene.toml --ticks 900 --replay custom-replay.json
     )
 }
 
+fn third_person_3d_readme(project_name: &str) -> String {
+    format!(
+        r#"# {project_name}
+
+Standalone 3D third-person action starter built on Kardyn (`scene.toml`, `script.ts`, `abilities.ts`, `equipment.ts`, `assets/courier.glb`).
+
+## Play Interactively
+
+```sh
+kardyn run scene.toml --window
+```
+
+| Control | Action |
+| --- | --- |
+| `WASD` / arrows | Move |
+| Mouse / scroll | Orbit camera and zoom |
+| `Shift` | Sprint |
+| `Space` | Jump |
+| `Q` | Dodge roll |
+| `F` | Arm or restart the training drone |
+| `J` / left click | Melee strike |
+| `K` | Cast Ignite (burn over time) |
+| `L` | Cast Overdrive (+1 melee damage) |
+| `E` | Toggle target lock |
+| `G` / `H` / `V` / `I` / `X` | Pick up pulse, equip/unequip pulse, toggle vest, toggle kit panel, drop pulse |
+| `F8` | Full scene reset |
+
+## Validate, Test, and Inspect
+
+Validate the scene graph and find everything affected by a script edit:
+
+```sh
+kardyn validate . --affected-by abilities.ts --json
+```
+
+Run the bundled deterministic replays and gameplay outcome assertions:
+
+```sh
+kardyn test --headless scene.toml --replay combat.json
+kardyn test --headless scene.toml --replay abilities.json
+kardyn test --headless scene.toml --replay equipment.json
+kardyn test --headless scene.toml --replay ability-drill.json --ticks 390
+kardyn test --headless scene.toml --replay replay.json
+```
+
+Inspect structured gameplay state (`drill_status`, `drone_hp`, `armed_tick`, `defeat_tick`, `clear_ticks`, `rounds_cleared`, `hits_landed`, `used_abilities`) with compact entity filtering:
+
+```sh
+kardyn inspect scene.toml --ticks 240 --replay abilities.json --entity courier --entity drone --compact
+```
+
+Capture an offscreen PNG frame for visual checks:
+
+```sh
+kardyn capture scene.toml --ticks 139 --replay abilities.json --out preview.png
+```
+
+## Export Standalone Native Binary
+
+```sh
+kardyn export --native . --out dist --force
+```
+
+## Agent Workflow
+
+This project includes `.mcp.json`, `AGENTS.md`, and bundled skills under `.agents/skills/` for closed-loop editing and verification over `kardyn mcp`.
+"#
+    )
+}
+
 pub fn scaffold_project(
     dir: &Path,
     mode: PhysicsMode,
@@ -187,11 +281,16 @@ pub fn scaffold_project(
     force: bool,
 ) -> Result<()> {
     if let Some(tpl) = template
-        && mode != PhysicsMode::Mode2D
+        && mode != tpl.default_mode()
     {
+        let required_mode = match tpl.default_mode() {
+            PhysicsMode::Mode2D => "2d",
+            PhysicsMode::Mode3D => "3d",
+        };
         bail!(
-            "--template {} requires --mode 2d (or omit --mode)",
-            tpl.cli_name()
+            "--template {} requires --mode {} (or omit --mode)",
+            tpl.cli_name(),
+            required_mode
         );
     }
     let project_name = name
@@ -229,6 +328,20 @@ pub fn scaffold_project(
             targets.push(dir.join("script.ts"));
             targets.push(dir.join("replay.json"));
         }
+        Some(ProjectTemplate::ThirdPerson3D) => {
+            targets.extend([
+                dir.join("script.ts"),
+                dir.join("abilities.ts"),
+                dir.join("equipment.ts"),
+                dir.join("assets/courier.glb"),
+                dir.join("replay.json"),
+                dir.join("combat.json"),
+                dir.join("abilities.json"),
+                dir.join("equipment.json"),
+                dir.join("ability-drill.json"),
+                dir.join("README.md"),
+            ]);
+        }
         None => {
             targets.push(dir.join("script.ts"));
         }
@@ -259,6 +372,7 @@ pub fn scaffold_project(
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "strict": true,
     "noEmit": true
   },
@@ -290,6 +404,44 @@ pub fn scaffold_project(
         std::fs::write(dir.join("shared.ts"), rewrite_sdk(SIGNAL_DRIFT_SHARED_TS))?;
         std::fs::write(dir.join("replay.json"), replay_json)?;
         std::fs::write(dir.join("README.md"), signal_drift_readme(&project_name))?;
+        install_agent_skills(dir, Some(&project_name), force)?;
+        return Ok(());
+    }
+
+    if let Some(ProjectTemplate::ThirdPerson3D) = template {
+        let quoted_name = serde_json::to_string(&project_name)?;
+        let substitute_name = |src: &str| src.replace("\"__PROJECT_NAME__\"", &quoted_name);
+        std::fs::create_dir_all(dir.join("assets"))
+            .with_context(|| format!("failed to create {}", dir.join("assets").display()))?;
+        std::fs::write(dir.join("assets/courier.glb"), THIRD_PERSON_3D_COURIER_GLB)?;
+        std::fs::write(
+            dir.join("scene.toml"),
+            substitute_name(THIRD_PERSON_3D_SCENE),
+        )?;
+        std::fs::write(dir.join("script.ts"), THIRD_PERSON_3D_SCRIPT)?;
+        std::fs::write(dir.join("abilities.ts"), THIRD_PERSON_3D_ABILITIES)?;
+        std::fs::write(dir.join("equipment.ts"), THIRD_PERSON_3D_EQUIPMENT)?;
+        std::fs::write(
+            dir.join("replay.json"),
+            substitute_name(THIRD_PERSON_3D_REPLAY),
+        )?;
+        std::fs::write(
+            dir.join("combat.json"),
+            substitute_name(THIRD_PERSON_3D_COMBAT),
+        )?;
+        std::fs::write(
+            dir.join("abilities.json"),
+            substitute_name(THIRD_PERSON_3D_ABILITIES_REPLAY),
+        )?;
+        std::fs::write(
+            dir.join("equipment.json"),
+            substitute_name(THIRD_PERSON_3D_EQUIPMENT_REPLAY),
+        )?;
+        std::fs::write(
+            dir.join("ability-drill.json"),
+            substitute_name(THIRD_PERSON_3D_ABILITY_DRILL),
+        )?;
+        std::fs::write(dir.join("README.md"), third_person_3d_readme(&project_name))?;
         install_agent_skills(dir, Some(&project_name), force)?;
         return Ok(());
     }
